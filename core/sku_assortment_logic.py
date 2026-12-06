@@ -29,6 +29,15 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from .gmroi_guide import (
+    GMROI_IMAGE_CONCEPT,
+    GMROI_IMAGE_EXAMPLES,
+    GMROI_IMAGE_IMPACT,
+    GMROI_IMAGE_PARAMS,
+    get_virtual_gmroi_examples_df,
+    get_params_guide_df,
+)
+
 __all__ = [
     "ASSORT_MODE_LABEL",
     "ASSORT_TIER_MUST_CARRY",
@@ -386,7 +395,7 @@ def _build_group_summary(
 
         row[f"Top {core_pct_int}% 金額 SKU 數"] = top_core_sales
         row[f"Top {core_pct_int}% 毛利 SKU 數"] = top_core_gp
-        row[f"Top {knee_pct_int}% 拐點 SKU 數"] = top_knee_cnt
+        row[f"Top {knee_pct_int}% 轉折點 SKU 數"] = top_knee_cnt
         row[f"長尾 SKU 數 (最後{tail_pct_int}%)"] = tail_pareto_cnt
         row["長尾佔活躍 %"] = _safe_ratio(tail_pareto_cnt, active_cnt)
         row["長尾全線庫存成本 (CM)"] = round(tail_pareto_stock, 2)
@@ -424,7 +433,7 @@ def _build_group_summary(
             "現有總 SKU 數", "停售 SKU 數", "現有活躍 SKU 數", "RF 活躍 SKU 數",
             "Private Label 活躍數",
             f"Top {core_pct_int}% 金額 SKU 數", f"Top {core_pct_int}% 毛利 SKU 數",
-            f"Top {knee_pct_int}% 拐點 SKU 數", f"長尾 SKU 數 (最後{tail_pct_int}%)",
+            f"Top {knee_pct_int}% 轉折點 SKU 數", f"長尾 SKU 數 (最後{tail_pct_int}%)",
             ASSORT_TIER_MUST_CARRY, ASSORT_TIER_CORE, ASSORT_TIER_PL_HIGH_GP,
             ASSORT_TIER_NEW, ASSORT_TIER_WATCH, ASSORT_TIER_TAIL,
             "建議理想 SKU 下限", "建議理想 SKU 上限",
@@ -839,7 +848,7 @@ def analyze_by_sku_assortment(
     sku_df["__watch_healthy__"] = watch_healthy
     sku_df[f"MCH2 金額 Top {core_pct_int}%"] = np.where(cs_arr, "是", "否")
     sku_df[f"MCH2 毛利 Top {core_pct_int}%"] = np.where(cg_arr, "是", "否")
-    sku_df[f"MCH2 拐點 Top {knee_pct_int}%"] = np.where(in_knee, "是", "否")
+    sku_df[f"MCH2 效率轉折點 Top {knee_pct_int}%"] = np.where(in_knee, "是", "否")
 
     tier_rank = {t: idx for idx, t in enumerate(ASSORT_TIER_ORDER)}
     sku_df["__tr__"] = sku_df["保留分級"].map(tier_rank).fillna(99)
@@ -1173,10 +1182,10 @@ def _write_guide(ws, stats: dict[str, Any]) -> None:
 
     _sec("① 本次執行參數與數據概覽")
     params = [
-        ("毛利與銷售口徑", f"{stats.get('gp_source', '')} ／ {stats.get('sales_source', '')}（年化係數 365 ÷ 90）"),
+        ("毛利與銷售計算準則", f"{stats.get('gp_source', '')} ／ {stats.get('sales_source', '')}（年化係數 365 ÷ 90）"),
         ("GMROI 主指標與對照", "全線 GMROI（含倉庫）＝年化 GP$ ÷ Total Stock Value (CM)；對照：店舖 GMROI＝年化 GP$ ÷ Shop Stock Value (CM)"),
         ("新品保護基準日與天數", f"基準日 {stats.get('ref_date', '')}；上市 ≤ {new_days} 日歸為「新品保護」，理想 SKU 預留 +{buf_int}% 新品額度"),
-        ("Pareto 核心線／拐點線", f"核心線 Top {core_int}%（銷售額／毛利）；效率拐點 Top {knee_int}%（最後 {tail_int}% 為長尾）"),
+        ("核心線／效率轉折點", f"核心線 Top {core_int}%（銷售額／毛利）；效率轉折點 Top {knee_int}%（最後 {tail_int}% 為長尾）"),
         ("單品最低產出門檻", f"店均月銷量 ≥ {min_qty:.1f} 件／店／月；全線 GMROI ≥ {min_gmroi:.2f}"),
         ("Private Label 策略保護", f"{'開啟' if pl_on else '關閉'}" + (f"（門檻放寬至 {pl_relax}%）" if pl_on else "")),
         ("全公司彙總結果", f"活躍 SKU {int(stats.get('active_skus', 0)):,} 個（PL {int(stats.get('pl_active_skus', 0)):,} 個）→ 建議理想區間 {int(stats.get('ideal_lo', 0)):,}–{int(stats.get('ideal_hi', 0)):,} 個（按上限可精簡 {int(stats.get('cut_by_hi', 0)):,} 個）"),
@@ -1200,7 +1209,7 @@ def _write_guide(ws, stats: dict[str, Any]) -> None:
     notes = [
         f"1. 每個 SKU 先於所屬 MCH2 內判定唯一保留分級：停售待清 → 必留 (Must Carry) → 新品保護 (≤{new_days}日) → 核心保留（金額或毛利 Top {core_int}% 且全線 GMROI 達標）→ 高毛利／PL策略保護 → 觀察優化 → 長尾精簡候選（最後 {tail_int}% 或 90 日零銷售）。",
         f"2. 理想 SKU 區間：每個 MCH2 下限＝（必留＋核心保留＋高毛利／PL策略保護）× (1＋{buf_int}%)；上限再納入達標過渡品（店均月銷達標或全線周轉 ≤ 120 日）。Cate（Adj. MCH1）與全公司總計由下屬 MCH2 精確加總，保證三表 100% 對齊。",
-        "3. 各彙總表（Adj. SST／Cate／MCH2／交叉表）的 GMROI 皆以「全組年化 GP$ 合計 ÷ 全組庫存成本合計」加權計算，避免個別低庫存單品拉歪平均值。",
+        "3. 各彙總表（Adj. SST／Cate／MCH2／交叉表）的 GMROI 皆以「全組年化 GP$ 合計 ÷ 全組庫存成本合計」加權計算，避免個別低庫存單品扭曲平均值。",
         "4. 庫存成本採當月快照（Total Stock Value (CM)／Shop Stock Value (CM)）；落實精簡上限時建議配合各店型貨架陳列容量及新品「一進一出」機制執行。",
     ]
     for line in notes:
@@ -1214,9 +1223,10 @@ def _write_guide(ws, stats: dict[str, Any]) -> None:
 
     _sec("③ 工作表導讀（依管理層閱讀優先序）")
     sheets = [
+        ("GMROI 說明與範例", "圖解什麼是 GMROI、四大營運影響、4 款虛擬美妝 SKU 對比，以及核心線／效率轉折點／店均月銷／最低 GMROI 設定影響。", "會議簡報或同事初次閱覽報表時，可先參閱此頁以掌握核心概念與參數邏輯。"),
         ("Adj. SST 分析", "首看 Private Label vs 非 Private Label 兩大類毛利率與 GMROI 對比，再看各 Adj. SST 明細。", "橙底標示 Private Label，優先確認其毛利優勢。"),
         ("Cate 理想數量 (Adj. MCH1)", "按大類（Cate）呈現活躍 SKU、全線／店舖 GMROI、長尾庫存成本與建議理想 SKU 區間。", "適合直接向管理層匯報「公司理想 SKU 總量（By Cate）」。"),
-        ("MCH 理想數量 (MCH2)", "按中類（MCH2）拆解集中度、GMROI、各分級 SKU 數、理想區間與管理行動建議。", "供採購部訂立各 MCH2 的 SKU 上限（Cap）與上新配額。"),
+        ("MCH 理想數量 (MCH2)", "按中類（MCH2）拆解集中度、效率轉折點、GMROI、各分級 SKU 數、理想區間與管理行動建議。", "供採購部訂立各 MCH2 的 SKU 上限（Cap）與新品配額。"),
         ("MCH × Adj. SST 交叉", "以 MCH2 × Adj. SST 雙軸呈現每格的毛利率、全線 GMROI 與保留評估建議。", "直接回答「哪類 MCH × SST 應該保留、哪類應優先精簡」。"),
         ("SKU 保留建議明細", "全公司每個 SKU 一列，附毛利率、全線／店舖 GMROI、鋪貨與零銷積壓店數、保留分級與原因。", "保留 MC 欄作細項參考，可按 Buyer／MCH2 篩選落實。"),
     ]
@@ -1238,8 +1248,163 @@ def _write_guide(ws, stats: dict[str, Any]) -> None:
         r += 1
 
 
+def _write_gmroi_guide_sheet(ws, stats: dict[str, Any] | None = None, min_gmroi: float = 1.0) -> None:
+    """建立「GMROI 說明與範例」工作表，含文字摘要、虛擬 SKU 範例表、四大參數設定影響與嵌入式圖解。"""
+    stats = stats or {}
+    core_int = int(round(float(stats.get("core_pct", 0.80)) * 100))
+    knee_int = int(round(float(stats.get("knee_pct", 0.95)) * 100))
+    tail_int = max(1, 100 - knee_int)
+    min_qty = float(stats.get("min_monthly_qty_per_shop", 1.0))
+
+    col_widths = {
+        "A": 18, "B": 28, "C": 22, "D": 15, "E": 12, "F": 15,
+        "G": 14, "H": 14, "I": 14, "J": 13, "K": 13, "L": 44,
+    }
+    for col_letter, w in col_widths.items():
+        ws.column_dimensions[col_letter].width = w
+
+    r = 1
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+    c = ws.cell(row=r, column=1, value="GMROI 是什麼？四大核心參數與設定影響說明（附圖解與虛擬產品範例）")
+    c.font = Font(name="Calibri", size=15, bold=True, color="1A1A2E")
+    ws.row_dimensions[r].height = 28
+    r += 1
+
+    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+    c = ws.cell(row=r, column=1, value="⚠️ 本頁所有產品與數字均為 100% 虛擬教學範例，不涉及任何真實 SKU 或公司機密數據。")
+    c.font = Font(name="Calibri", size=10, italic=True, color="B3541E")
+    ws.row_dimensions[r].height = 20
+    r += 2
+
+    def _sec(title: str):
+        nonlocal r
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+        cell = ws.cell(row=r, column=1, value=title)
+        cell.fill = _SUB_FILL
+        cell.font = _SUB_FONT
+        cell.alignment = Alignment(vertical="center", horizontal="left")
+        ws.row_dimensions[r].height = 24
+        r += 1
+
+    _sec("① 什麼是 GMROI？（毛利投資回報率）")
+    intro_lines = [
+        "• 核心意義：每投入 HK$1 庫存成本（置於店舖及倉庫的存貨），一年可為公司賺取多少 HK$ 毛利。數值愈高代表資金回報愈強；低於 1.0 代表一年未能收回本金。",
+        "• 本報表公式：全線 GMROI（含倉庫，主指標）＝ 年化 GP$ ÷ 全線庫存成本 Total Stock Value (CM)；對照：店舖 GMROI ＝ 年化 GP$ ÷ 店舖庫存成本 Shop Stock Value (CM)。",
+        "• 核心原理：GMROI ≈ 毛利率 (GP%) × 存貨周轉效率 —— 同時檢視「盈利能力」與「周轉速度」，避免單憑營業額或毛利率判斷的盲點。",
+    ]
+    for line in intro_lines:
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+        cell = ws.cell(row=r, column=1, value=line)
+        cell.font = _BODY_FONT
+        cell.alignment = Alignment(wrap_text=True, vertical="center")
+        ws.row_dimensions[r].height = 24
+        r += 1
+    r += 1
+
+    _sec("② GMROI 對公司的 4 大直接影響")
+    impact_lines = [
+        "1. 現金流與資金效率：同樣 HK$1,000,000 庫存預算，投在 GMROI 0.80 產品一年只賺 $80 萬毛利；投在 GMROI 3.50 主力一年賺 $350 萬（相差 4.4 倍）。",
+        "2. 揭露倉庫隱性積壓：對比「全線 GMROI」vs「店舖 GMROI」，可即時找出店舖表現尚可但倉庫囤貨過重的品項（如虛擬 SKU-C）。",
+        "3. 決定理想 SKU 總量與貨架分配：清理低 GMROI 長尾品（如虛擬 SKU-D），釋放貨架與資金執行「一進一出」，讓位給高回報皇牌與新品。",
+        f"4. 優化品牌組合（Private Label vs 代理）：高毛利自家品牌資金回報遠勝薄利品；本次分析最低全線 GMROI 門檻為 {min_gmroi:.2f}。",
+    ]
+    for line in impact_lines:
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+        cell = ws.cell(row=r, column=1, value=line)
+        cell.font = _BODY_FONT
+        cell.alignment = Alignment(wrap_text=True, vertical="center")
+        ws.row_dimensions[r].height = 24
+        r += 1
+    r += 1
+
+    examples_df = get_virtual_gmroi_examples_df()
+    r = _write_table(
+        ws,
+        examples_df,
+        start_row=r,
+        section_title="③ 4 款虛擬美妝 SKU 實戰對比（100% 虛擬產品，僅作教學示範）",
+        highlight_pl_row=False,
+        highlight_gmroi=True,
+        min_gmroi=min_gmroi,
+    )
+
+    _sec(
+        f"④ 四大核心參數說明與設定影響（本次設定：核心線 Top {core_int}%｜效率轉折點 Top {knee_int}%（長尾 {tail_int}%）｜"
+        f"店均月銷 ≥ {min_qty:.1f} 件／店／月｜最低全線 GMROI ≥ {min_gmroi:.2f}）"
+    )
+    params_df = get_params_guide_df()
+    # 以 12 欄版面兩兩合併寫入 6 欄參數對照表，確保長文字清晰易讀
+    col_spans = [(1, 2), (3, 3), (4, 6), (7, 8), (9, 10), (11, 12)]
+    p_cols = list(params_df.columns)
+    for (c_start, c_end), h_txt in zip(col_spans, p_cols):
+        if c_end > c_start:
+            ws.merge_cells(start_row=r, start_column=c_start, end_row=r, end_column=c_end)
+        hc = ws.cell(row=r, column=c_start, value=h_txt)
+        hc.fill = _HDR_FILL
+        hc.font = _HDR_FONT
+        hc.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        for ci in range(c_start, c_end + 1):
+            ws.cell(row=r, column=ci).border = _THIN_BORDER
+    ws.row_dimensions[r].height = 26
+    r += 1
+
+    for row_vals in params_df.itertuples(index=False, name=None):
+        for idx_c, ((c_start, c_end), val) in enumerate(zip(col_spans, row_vals)):
+            if c_end > c_start:
+                ws.merge_cells(start_row=r, start_column=c_start, end_row=r, end_column=c_end)
+            sc = ws.cell(row=r, column=c_start, value=val)
+            sc.font = _BOLD_FONT if idx_c == 0 else _BODY_FONT
+            sc.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+            if idx_c == 0:
+                sc.fill = PatternFill("solid", start_color="E4EEF5")
+            for ci in range(c_start, c_end + 1):
+                ws.cell(row=r, column=ci).border = _THIN_BORDER
+        ws.row_dimensions[r].height = 54
+        r += 1
+    r += 1
+
+    # 嵌入圖解 PNG（需要 Pillow；若環境缺少則安全略過）
+    imgs = [
+        ("圖 1：什麼是 GMROI？公式與健康區間圖解", GMROI_IMAGE_CONCEPT),
+        ("圖 2：4 款虛擬美妝 SKU 全線 GMROI 實戰對比", GMROI_IMAGE_EXAMPLES),
+        ("圖 3：GMROI 決策四象限、四大營運影響與 HK$100 萬資金效率對比", GMROI_IMAGE_IMPACT),
+        ("圖 4：Pareto 累計貢獻曲線示意圖與四大核心參數調高／調低設定影響", GMROI_IMAGE_PARAMS),
+    ]
+    try:
+        from openpyxl.drawing.image import Image as XLImage
+        from PIL import Image as PILImage
+
+        _sec("⑤ 視覺圖解（GMROI 概念 × 虛擬產品範例 × 營運影響 × 四大核心參數與 Pareto 曲線）")
+        target_w_px = 920
+        for cap, img_path in imgs:
+            if not img_path.exists():
+                continue
+            ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=12)
+            cc = ws.cell(row=r, column=1, value=cap)
+            cc.font = _BOLD_FONT
+            ws.row_dimensions[r].height = 22
+            r += 1
+
+            with PILImage.open(img_path) as im:
+                orig_w, orig_h = im.size
+            scale = target_w_px / float(orig_w)
+            disp_w = int(round(orig_w * scale))
+            disp_h = int(round(orig_h * scale))
+
+            xl_img = XLImage(str(img_path))
+            xl_img.width = disp_w
+            xl_img.height = disp_h
+            ws.add_image(xl_img, f"A{r}")
+
+            # 預留足夠行高（每預設行約 20px）避免圖片互相重疊
+            rows_needed = max(1, int(math.ceil(disp_h / 20.0)) + 2)
+            r += rows_needed
+    except Exception:
+        pass
+
+
 def build_sku_assortment_wb(bundle: dict[str, Any]) -> Workbook:
-    """建立 6 張美化工作表的公司級 SKU 理想數量與真實 GMROI Excel Workbook。"""
+    """建立 7 張美化工作表的公司級 SKU 理想數量與真實 GMROI Excel Workbook。"""
     stats = bundle.get("stats") or {}
     min_gmroi = float(stats.get("min_gmroi", 1.0))
 
@@ -1248,6 +1413,9 @@ def build_sku_assortment_wb(bundle: dict[str, Any]) -> Workbook:
     ws_guide = wb.active
     ws_guide.title = "說明"
     _write_guide(ws_guide, stats)
+
+    ws_gmroi = wb.create_sheet("GMROI 說明與範例")
+    _write_gmroi_guide_sheet(ws_gmroi, stats=stats, min_gmroi=min_gmroi)
 
     ws_sst = wb.create_sheet("Adj. SST 分析")
     next_r = _write_table(
@@ -1288,7 +1456,7 @@ def build_sku_assortment_wb(bundle: dict[str, Any]) -> Workbook:
         ws_mch2,
         bundle.get("mch2_df", pd.DataFrame()),
         start_row=1,
-        section_title="各 MCH（MCH2）理想 SKU 數量、Pareto 拐點與管理行動建議",
+        section_title="各 MCH（MCH2）理想 SKU 數量、效率轉折點與管理行動建議",
         highlight_gmroi=True,
         min_gmroi=min_gmroi,
         freeze_cell="C3",

@@ -45,6 +45,22 @@ from .sku_assortment_logic import (
     analyze_by_sku_assortment,
     build_sku_assortment_wb,
 )
+from .gmroi_guide import (
+    GMROI_IMAGE_CONCEPT,
+    GMROI_IMAGE_EXAMPLES,
+    GMROI_IMAGE_IMPACT,
+    GMROI_IMAGE_PARAMS,
+    get_virtual_gmroi_examples_df,
+    get_params_guide_df,
+    render_gmroi_guide_streamlit,
+)
+from .s27_assortment_logic import (
+    S27_MODE_LABEL,
+    S27_TIER_ORDER,
+    read_s27_dataframe,
+    analyze_s27_assortment,
+    build_s27_assortment_wb,
+)
 
 __all__ = [
     "SAFETY_ORDER",
@@ -93,4 +109,16 @@ __all__ = [
     "read_must_carry_skus_excel",
     "analyze_by_sku_assortment",
     "build_sku_assortment_wb",
+    "GMROI_IMAGE_CONCEPT",
+    "GMROI_IMAGE_EXAMPLES",
+    "GMROI_IMAGE_IMPACT",
+    "GMROI_IMAGE_PARAMS",
+    "get_virtual_gmroi_examples_df",
+    "get_params_guide_df",
+    "render_gmroi_guide_streamlit",
+    "S27_MODE_LABEL",
+    "S27_TIER_ORDER",
+    "read_s27_dataframe",
+    "analyze_s27_assortment",
+    "build_s27_assortment_wb",
 ]
