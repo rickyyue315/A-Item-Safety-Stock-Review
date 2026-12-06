@@ -51,6 +51,7 @@ from core import (
     S27_MODE_LABEL,
     S27_TIER_ORDER,
     S27_QUAD_ORDER,
+    get_s27_problem_guide_df,
     read_s27_dataframe,
     analyze_s27_assortment,
     build_s27_assortment_wb,
@@ -60,7 +61,7 @@ CACHE_TTL_SECONDS = 10 * 60
 IDLE_TIMEOUT_SECONDS = 15 * 60
 
 # 網頁底部顯示的版本號：每次 Push 前請更新此處，方便確認是否正在使用最新版本。
-APP_VERSION = "v2026.12.06.10"
+APP_VERSION = "v2026.12.06.11"
 APP_UPDATED = "2026-12-06"
 
 # set_page_config must be the first Streamlit UI command for every run.
@@ -1139,6 +1140,28 @@ def process_s27_assortment_mode(
             column_config=_s27_pct_cfg(tier_health_df),
         )
     with tab_pb:
+        with st.expander("📖 什麼是 P1 嚴重／P2 優先／P3 監察？分級準則與免誤判保護（速查）", expanded=False):
+            st.markdown(
+                "**問題分數（0–100 分）**由 5 大維度合成：**銷售動能 25 ＋ 毛利質素 25 ＋ 存貨效率 25 ＋ 鋪貨效率 15 ＋ 供應鏈錯配 10**。"
+                "分數越高代表健康風險越大，與「保留分級」獨立計算；兩者結合即可分辨**「🟡 帶病主力（不可刪但須即救）」**與**「🔴 立即停單清貨」**。"
+            )
+            _pb_guide_df = get_s27_problem_guide_df(
+                low_margin_pct=float(ast.get("low_margin_pct", 0.15)),
+                overstock_val_min=float(ast.get("overstock_val_min", 10000.0)),
+                discount_pct_min=float(ast.get("discount_pct_min", 0.30)),
+                wide_dist_min_stores=int(ast.get("wide_dist_min_stores", 20)),
+                new_sku_days=int(ast.get("new_sku_days", 90)),
+            )
+            st.dataframe(
+                _pb_guide_df,
+                width="stretch",
+                hide_index=True,
+                height=len(_pb_guide_df) * 58 + 42,
+            )
+            st.caption(
+                "🛡️ 免誤判保護：上市保護期內新品不因銷量低而重罰；SUMMER／WINTER 季節品及節日品（Festival）不因淡季零銷被罰分；"
+                "試用裝／贈品（Mini/Deluxe Sample）不會觸發零銷積壓或負毛利 P1 警示。"
+            )
         st.markdown("##### ① 問題等級總覽（P1 嚴重／P2 優先／P3 監察）")
         grade_df = bundle.get("problem_grade_df", pd.DataFrame())
         st.dataframe(

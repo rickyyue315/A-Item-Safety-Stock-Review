@@ -63,6 +63,7 @@ __all__ = [
     "S27_TIER_INACTIVE",
     "S27_TIER_ORDER",
     "S27_QUAD_ORDER",
+    "get_s27_problem_guide_df",
     "read_s27_dataframe",
     "analyze_s27_assortment",
     "build_s27_assortment_wb",
@@ -924,6 +925,78 @@ def _build_s27_problem_profile(
     )
 
 
+_S27_PROBLEM_GRADE_DESC = {
+    S27_PROBLEM_P1: "即時處理（≥55分）：大額零銷積壓、大額負毛利、長尾仍有在途單、高銷主力急迫缺貨或巨額積壓",
+    S27_PROBLEM_P2: "本週優先跟進（35–54分）：中額零銷、超低毛利、連續 ≥6 個月零銷、倉店錯配或一般主力缺貨",
+    S27_PROBLEM_P3: "定期監察（18–34分或輕微異常）：小額零銷餘貨、高折扣低毛利、毛利回落、鋪貨過廣或同質化末位",
+    S27_PROBLEM_OK: "表現健康（<18分且無異常）：維持現有供應與陳列策略",
+    S27_PROBLEM_NA: "不作評分：休眠主檔或無貨無單停售品，純系統清理主檔",
+}
+
+
+def get_s27_problem_guide_df(
+    *,
+    low_margin_pct: float = 0.15,
+    overstock_val_min: float = 10000.0,
+    discount_pct_min: float = 0.30,
+    wide_dist_min_stores: int = 20,
+    new_sku_days: int = 90,
+) -> pd.DataFrame:
+    """回傳 P1／P2／P3 問題等級與觸發情況速查表（供 Streamlit 與 Excel 說明頁共用）。"""
+    lm_pct = int(round(float(low_margin_pct) * 100))
+    os_val = int(round(float(overstock_val_min)))
+    os_p1_val = int(round(max(50000.0, float(overstock_val_min) * 5.0)))
+    disc_pct = int(round(float(discount_pct_min) * 100))
+    wd_stores = int(wide_dist_min_stores)
+    return pd.DataFrame([
+        {
+            "問題等級": S27_PROBLEM_P1,
+            "分數線": "≥ 55 分",
+            "常見觸發情況（具體例子）": (
+                f"① 12M 零銷且存貨 ≥ ${os_val:,}；② 負毛利（<0%）且年銷 ≥ $100,000 或存貨 ≥ ${os_val:,}；"
+                f"③ 長尾／低效貨品仍有在途採購單；④ 高銷主力急迫缺貨（Code 1/2 且年銷 ≥ $100,000）；"
+                f"⑤ 存貨嚴重積壓且存貨 ≥ ${os_p1_val:,}；⑥ 多項中度問題同時爆發累加 ≥ 55 分。"
+            ),
+            "建議處理節奏": "即時處理：先截停在途採購單、救治高銷主力缺貨與負毛利，再安排清貨釋放現金。",
+        },
+        {
+            "問題等級": S27_PROBLEM_P2,
+            "分數線": "35–54 分",
+            "常見觸發情況（具體例子）": (
+                f"① 12M 零銷且存貨 $2,000–${max(2000, os_val - 1):,}；② 小額負毛利或超低毛利（<10%）；"
+                f"③ 連續 ≥ 6 個月零銷（非季節／非節日品）；④ 倉店錯配（倉庫 ≥ ${os_val:,} 且店舖零貨或倉庫佔比 ≥ 85%）；"
+                f"⑤ 一般主力缺貨（Code 1/2/3/4/8）；⑥ 上市 91–240 日新品未達標；⑦ 停售品仍有存貨 ≥ $20,000 或在途單。"
+            ),
+            "建議處理節奏": "本週／短期優先跟進：安排倉店調撥、檢討補貨及促銷毛利，或啟動清貨與淘汰審批。",
+        },
+        {
+            "問題等級": S27_PROBLEM_P3,
+            "分數線": "18–34 分或有異常標籤",
+            "常見觸發情況（具體例子）": (
+                f"① 小額零銷餘貨（存貨 < $2,000）；② 單一中輕度異常：毛利 < {lm_pct}%、高折扣（≥ {disc_pct}%）低毛利、"
+                f"MTD 毛利急跌 ≥ 8pp、鋪貨 ≥ {wd_stores} 店但有銷店舖 < 40%、倉庫 Blocked／QI 鎖定存貨、同質化末位 20%；"
+                "③ 停售品僅剩小額餘貨（< $20,000 且無在途單）。"
+            ),
+            "建議處理節奏": "定期監察：縮減鋪貨分店數、檢視折扣力度或通知倉務跟進鎖定存貨，防止惡化至 P2。",
+        },
+        {
+            "問題等級": S27_PROBLEM_OK,
+            "分數線": "< 18 分且無異常",
+            "常見觸發情況（具體例子）": (
+                f"銷售、毛利、存貨周轉與鋪貨效率均達健康水平。（註：上市 ≤ {int(new_sku_days)} 日新品、SUMMER／WINTER 季節品、"
+                "節日品及 Mini/Deluxe Sample 均設有防誤判保護，不會因淡季或試用裝特性被推上 P1。）"
+            ),
+            "建議處理節奏": "維持現有供應、補貨與陳列策略。",
+        },
+        {
+            "問題等級": S27_PROBLEM_NA,
+            "分數線": "不評分",
+            "常見觸發情況（具體例子）": "休眠主檔（12M 無銷無貨無單無鋪貨）或已停售且無存貨、無在途採購單、無倉庫鎖定存貨。",
+            "建議處理節奏": "不佔用現金；於系統直接關閉或轉為 Inactive 清理主檔。",
+        },
+    ])
+
+
 def _build_s27_problem_summary(sku_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """建立「問題等級總覽」與「問題類型總覽」兩張診斷彙總表。"""
     if sku_df.empty or "問題等級" not in sku_df.columns:
@@ -956,6 +1029,7 @@ def _build_s27_problem_summary(sku_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.D
             "全線 GMROI (含倉庫)": round(_safe_ratio(s_gp, s_stock), 2) if s_stock > 0 else np.nan,
             "平均問題分數": round(float(score_s.loc[g.index].mean()), 1) if cnt else np.nan,
             "涉及在途採購單件數": int(round(float(oo_s.loc[g.index].sum()))),
+            "等級定義與行動節奏": _S27_PROBLEM_GRADE_DESC.get(grade, ""),
         })
     grade_rows.append({
         "問題等級": "總計",
@@ -970,6 +1044,7 @@ def _build_s27_problem_summary(sku_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.D
         "全線 GMROI (含倉庫)": round(_safe_ratio(float(gp_s.sum()), float(stock_s.sum())), 2),
         "平均問題分數": round(float(score_s.mean()), 1) if score_s.notna().any() else np.nan,
         "涉及在途採購單件數": int(round(float(oo_s.sum()))),
+        "等級定義與行動節奏": "問題分數滿分 100 ＝ 銷售動能 25 ＋ 毛利質素 25 ＋ 存貨效率 25 ＋ 鋪貨效率 15 ＋ 供應鏈錯配 10",
     })
     grade_df = pd.DataFrame(grade_rows)
 
@@ -2810,7 +2885,37 @@ def _write_s27_guide(ws, stats: dict[str, Any]) -> None:
         r += 1
     r += 1
 
-    _sec("③ 工作表導讀（依管理層閱讀優先序）")
+    _sec("③ 問題等級（P1／P2／P3）速查表（按本次執行門檻動態產生）")
+    guide_df = get_s27_problem_guide_df(
+        low_margin_pct=float(stats.get("low_margin_pct", 0.15)),
+        overstock_val_min=float(stats.get("overstock_val_min", 10000.0)),
+        discount_pct_min=float(stats.get("discount_pct_min", 0.30)),
+        wide_dist_min_stores=int(stats.get("wide_dist_min_stores", 20)),
+        new_sku_days=new_days,
+    )
+    for ci, h in enumerate(("問題等級（分數線）", "常見觸發情況（具體例子）", "建議處理節奏"), 1):
+        hc = ws.cell(row=r, column=ci, value=h)
+        hc.fill = _HDR_FILL
+        hc.font = _HDR_FONT
+        hc.alignment = Alignment(horizontal="center", vertical="center")
+        hc.border = _THIN_BORDER
+    ws.row_dimensions[r].height = 24
+    r += 1
+    for _, gr in guide_df.iterrows():
+        g_name = str(gr["問題等級"])
+        g_label = f"{g_name}（{gr['分數線']}）"
+        for ci, val in enumerate((g_label, str(gr["常見觸發情況（具體例子）"]), str(gr["建議處理節奏"])), 1):
+            sc = ws.cell(row=r, column=ci, value=val)
+            sc.font = _BOLD_FONT if ci == 1 else _BODY_FONT
+            if ci == 1 and g_name in _PROBLEM_GRADE_FILLS:
+                sc.fill = _PROBLEM_GRADE_FILLS[g_name]
+            sc.alignment = Alignment(wrap_text=True, vertical="center")
+            sc.border = _THIN_BORDER
+        ws.row_dimensions[r].height = 46 if g_name in (S27_PROBLEM_P1, S27_PROBLEM_P2, S27_PROBLEM_P3) else 34
+        r += 1
+    r += 1
+
+    _sec("④ 工作表導讀（依管理層閱讀優先序）")
     sheets = [
         ("GMROI 說明與範例", "圖解什麼是 GMROI、四大營運影響、4 款虛擬美妝 SKU 對比，以及核心線／效率轉折點／店均月銷／最低 GMROI 設定影響。", "會議簡報或同事初次閱覽報表時，先閱覽此頁即可掌握核心概念與參數邏輯。"),
         ("保留分級 Summary", "按保留分級彙總全公司 12 個月 SKU 數、銷售／毛利／存貨佔比與 GMROI；②管理處置象限（5 大行動桶）；③各 Buyer 分佈（含 P1／P2 問題數）；④保留分級 × 問題等級交叉表。", "管理層一覽全年結構，即時鎖定「帶病主力」與「立即停單清貨」的 SKU。"),
