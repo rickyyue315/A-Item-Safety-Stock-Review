@@ -61,7 +61,7 @@ CACHE_TTL_SECONDS = 10 * 60
 IDLE_TIMEOUT_SECONDS = 15 * 60
 
 # 網頁底部顯示的版本號：每次 Push 前請更新此處，方便確認是否正在使用最新版本。
-APP_VERSION = "v2026.12.06.11"
+APP_VERSION = "v2026.12.06.12"
 APP_UPDATED = "2026-12-06"
 
 # set_page_config must be the first Streamlit UI command for every run.

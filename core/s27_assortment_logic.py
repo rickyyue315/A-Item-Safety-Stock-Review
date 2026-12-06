@@ -471,6 +471,16 @@ def read_s27_dataframe(file_bytes: bytes) -> tuple[pd.DataFrame, dict[str, Any]]
         "months_count": len(sales_cols),
         "month_range": f"{month_labels[0]} 至 {month_labels[-1]}" if month_labels else "過去 12 個月",
         "p3m_range": f"{month_labels[-3]} 至 {month_labels[-1]}" if len(month_labels) >= 3 else "近 3 個月",
+        "h1_range": (
+            f"{month_labels[0]} 至 {month_labels[half_idx - 1]}"
+            if half_idx >= 1 and len(month_labels) >= half_idx
+            else ""
+        ),
+        "h2_range": (
+            f"{month_labels[half_idx]} 至 {month_labels[-1]}"
+            if len(month_labels) > half_idx
+            else ""
+        ),
     }
     return pd.DataFrame(records), meta
 
@@ -1872,7 +1882,7 @@ def analyze_s27_assortment(
         "店均月銷量 (12M)": np.round(monthly_qty_per_shop, 2),
         "有銷月數 (12M)": active_months_12m,
         "連續零銷月數": consec_zero_m,
-        "生命周期階段": lifecycle_labels,
+        "生命週期階段": lifecycle_labels,
         "H2 vs H1 變化 %": h2_vs_h1,
         "12M Sold Qty": np.round(sold_12m, 0),
         "12M Net Sales": np.round(ns_12m, 2),
@@ -2242,6 +2252,8 @@ def analyze_s27_assortment(
         "ref_date": ref_date.strftime("%Y-%m-%d"),
         "month_range": meta.get("month_range", "過去 12 個月"),
         "p3m_range": meta.get("p3m_range", "近 3 個月"),
+        "h1_range": meta.get("h1_range", ""),
+        "h2_range": meta.get("h2_range", ""),
         "new_sku_days": new_sku_days,
         "new_sku_buffer_pct": new_sku_buffer_pct,
         "core_pct": core_pct,
@@ -2516,7 +2528,7 @@ def _build_s27_action_alerts(sku_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Dat
         "行動警示標籤", "全線 GMROI (含倉庫)", "毛利率 GP%", "MTD GP%", "毛利變化 (MTD−12M)",
         "零售折扣 %off", "在途採購單件數", "Potential OOS 級別", "倉庫鎖定件數（Blocked＋QI）",
         "全線存貨成本", "全線周轉日數", "理想周轉日數", "周轉超標倍數 (實際÷理想)",
-        "連續零銷月數", "鋪貨店舖數 (Carry)", "有銷店舖佔比 %", "生命周期階段",
+        "連續零銷月數", "鋪貨店舖數 (Carry)", "有銷店舖佔比 %", "生命週期階段",
     ]
     avail_cols = [c for c in detail_cols if c in sku_df.columns]
     alerts_detail = sku_df.loc[has_alert].sort_values(
@@ -2815,6 +2827,8 @@ def _write_s27_guide(ws, stats: dict[str, Any]) -> None:
     pl_relax = int(round(float(stats.get("pl_relax_factor", 0.5)) * 100))
     seas_on = bool(stats.get("protect_seasonal", True))
     mid_ann = bool(stats.get("annualize_midyear_launch", True))
+    h1_range = str(stats.get("h1_range") or "前 6 個月")
+    h2_range = str(stats.get("h2_range") or "後 6 個月")
 
     r = 1
     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=3)
@@ -2847,6 +2861,7 @@ def _write_s27_guide(ws, stats: dict[str, Any]) -> None:
         ("GMROI 主指標與對照", "全線 GMROI（含倉庫）＝ 年化 GP$ ÷ 全線存貨成本；對照：店舖 GMROI ＝ 年化 GP$ ÷ 店舖存貨成本"),
         ("新品與季節品保護", f"基準日 {stats.get('ref_date', '')}；上市 ≤ {new_days} 日為新品保護（預留 +{buf_int}% 額度）；季節品保護（SUMMER／WINTER）：{'開啟' if seas_on else '關閉'}"),
         ("核心線／效率轉折點", f"核心線 Top {core_int}%（12M 銷售額／毛利）；效率轉折點 Top {knee_int}%（最後 {tail_int}% 為長尾）"),
+        ("H1／H2 期間切分", f"H1＝{h1_range}；H2＝{h2_range}（按報表月份順序各 6 個月，非日曆年或財政年度）"),
         ("單品門檻與 PL 保護", f"店均月銷量 ≥ {min_qty:.1f} 件／店／月；全線 GMROI ≥ {min_gmroi:.2f}；Private Label 保護：{'開啟（門檻折讓至 ' + str(pl_relax) + '%）' if pl_on else '關閉'}"),
         ("全公司彙總結果", f"實質活躍 SKU {int(stats.get('active_skus', 0)):,} 個（另剔除休眠主檔 {int(stats.get('dormant_skus', 0)):,} 個、非活躍／待清 {int(stats.get('inactive_skus', 0)):,} 個）→ 建議理想區間 {int(stats.get('ideal_lo', 0)):,}–{int(stats.get('ideal_hi', 0)):,} 個（按上限可精簡 {int(stats.get('cut_by_hi', 0)):,} 個）"),
         ("問題診斷結果", f"P1 嚴重 {int(stats.get('p1_skus', 0)):,} 個、P2 優先 {int(stats.get('p2_skus', 0)):,} 個、P3 監察 {int(stats.get('p3_skus', 0)):,} 個；帶病主力 {int(stats.get('sick_core_skus', 0)):,} 個、立即停單清貨 {int(stats.get('cut_now_skus', 0)):,} 個；P1＋P2 合計佔用存貨 ${float(stats.get('problem_stock_cm', 0.0)):,.0f}，其中零銷積壓存貨 {int(stats.get('dead_stock_skus', 0)):,} 個（${float(stats.get('dead_stock_cm', 0.0)):,.0f}）"),
@@ -2875,6 +2890,8 @@ def _write_s27_guide(ws, stats: dict[str, Any]) -> None:
         "5. 第二層分類（問題診斷與管理處置象限）：保留分級回答「是否保留」，問題等級回答「健康程度」，兩者結合為 5 大管理處置象限（健康主力／帶病主力／立即停單清貨／優化調整／主檔清理）。問題分數 0–100 ＝ 銷售動能 25 ＋ 毛利質素 25 ＋ 存貨效率 25 ＋ 鋪貨效率 15 ＋ 供應鏈錯配 10；≥55 為 P1、35–54 為 P2、18–34 為 P3。新品首 90 日及試用裝不因銷量低而重罰，季節品與節日品不因淡季而重罰。",
         "6. 問題類型可多於一項，但「主要問題」按嚴重度優先序僅取第一項（毛利偏低／負毛利 → 零銷積壓存貨 → 長尾／低效仍有在途採購單 → 停售仍有存貨／在途 → 主力品缺貨預警 → 長期零銷售 → 新品表現未達標 → 存貨嚴重積壓 → 倉店錯配 → 高折扣低毛利 → 毛利惡化 → 鋪貨範圍過廣 → 倉庫鎖定存貨 → 同質化末位 → 綜合表現偏弱），方便直接分派跟進。",
         "7. 精簡情境模擬：以實質活躍 SKU 為基準，模擬清理零銷積壓、優先處理長尾 P1、精簡全部長尾及同步清理非活躍餘貨後，剩餘活躍 SKU 數、銷售／毛利保留比例、總存貨釋放、須審視／取消的在途採購單件數與全線 GMROI。",
+        "8. 「H2 vs H1 變化 %」＝（後 6 個月 Net Sales－前 6 個月）÷ 前 6 個月；正數為後半年轉強、負數為轉弱，H1 為 0 時留空。此為報表滾動期間，並非日曆年度。",
+        "9. 此欄僅作中期動能參考；系統於非新品、非季節品、有銷月數少於 10 個月且變化 ≤ −25% 時，才會在「生命週期階段」標示「動能衰退」。",
     ]
     for line in notes:
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=3)
@@ -2928,7 +2945,7 @@ def _write_s27_guide(ws, stats: dict[str, Any]) -> None:
         ("MCH 理想數量 (MCH2)", "按中類（MCH2）拆解全年集中度、效率轉折點、GMROI、各分級 SKU 數與管理行動建議。", "供採購部訂立各 MCH2 的 SKU 上限（Cap）與新品配額。"),
         ("價格帶與功能重疊", "按 MCH1 × MCH2 × Function × 價格帶 檢視款式擁擠度、長尾佔比與 GMROI。", "精簡 SKU 時優先刪除高度重疊款，保留具差異化功能與價格帶空缺貨品。"),
         ("MCH × SST 交叉", "以 MCH2 × Source Sub Type 雙軸呈現每格全年毛利率、全線 GMROI 與保留評估建議。", "直接回答「哪類 MCH × SST 應保留、哪類應優先精簡」。"),
-        ("SKU 保留建議明細", "全公司每個 SKU 一列，附 12M 實績、管理處置象限、生命周期階段、連續零銷月數、折扣與毛利變化、周轉超標倍數、Potential OOS、倉庫鎖定件數及行動警示標籤。", "可按 Buyer／MCH2／保留分級／管理處置象限／行動警示篩選落實。"),
+        ("SKU 保留建議明細", "全公司每個 SKU 一列，附 12M 實績、管理處置象限、生命週期階段、H2 vs H1 變化 %、連續零銷月數、折扣與毛利變化、周轉超標倍數、Potential OOS、倉庫鎖定件數及行動警示標籤。", "可按 Buyer／MCH2／保留分級／管理處置象限／行動警示篩選落實。"),
     ]
     for ci, h in enumerate(("工作表名稱", "主要內容", "建議使用方式"), 1):
         hc = ws.cell(row=r, column=ci, value=h)
