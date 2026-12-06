@@ -59,7 +59,7 @@ CACHE_TTL_SECONDS = 10 * 60
 IDLE_TIMEOUT_SECONDS = 15 * 60
 
 # 網頁底部顯示的版本號：每次 Push 前請更新此處，方便確認是否正在使用最新版本。
-APP_VERSION = "v2026.12.06.6"
+APP_VERSION = "v2026.12.06.8"
 APP_UPDATED = "2026-12-06"
 
 # set_page_config must be the first Streamlit UI command for every run.
@@ -773,7 +773,8 @@ def process_sku_assortment_mode(
         "各分組 GMROI 採「全組年化 GP$ 合計 ÷ 全組庫存成本合計」加權計算，且 MCH2 理想 SKU 合計＝Cate 合計＝全公司總計。"
     )
 
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    tab0, tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+        "📊 保留分級 Summary",
         "🏷️ Adj. SST（Private Label 優先）",
         "📂 Cate 理想數量 (Adj. MCH1)",
         "📦 MCH 理想數量 (MCH2)",
@@ -781,6 +782,35 @@ def process_sku_assortment_mode(
         "📋 SKU 保留建議明細",
         "📘 GMROI 與參數說明",
     ])
+    with tab0:
+        st.markdown("##### ① 保留分級總覽（全公司 SKU 數、銷售／毛利／存貨佔比與 GMROI）")
+        tier_sum_df = bundle.get("tier_summary_df", pd.DataFrame())
+        _pct_cfg = {
+            c: st.column_config.NumberColumn(format="percent")
+            for c in tier_sum_df.columns
+            if c.endswith("%") or "佔比" in c
+        }
+        st.dataframe(
+            tier_sum_df,
+            width="stretch",
+            hide_index=True,
+            height=len(tier_sum_df) * 35 + 42 if not tier_sum_df.empty else None,
+            column_config=_pct_cfg,
+        )
+        st.markdown("##### ② 各 Buyer × 保留分級 SKU 分佈")
+        tier_buyer_df = bundle.get("tier_by_buyer_df", pd.DataFrame())
+        _pct_cfg_b = {
+            c: st.column_config.NumberColumn(format="percent")
+            for c in tier_buyer_df.columns
+            if c.endswith("%") or "佔比" in c
+        }
+        st.dataframe(
+            tier_buyer_df,
+            width="stretch",
+            hide_index=True,
+            height=len(tier_buyer_df) * 35 + 42 if not tier_buyer_df.empty else None,
+            column_config=_pct_cfg_b,
+        )
     with tab1:
         st.markdown("##### ① Private Label vs 非 Private Label 總覽")
         st.dataframe(bundle.get("pl_compare_df", pd.DataFrame()), width="stretch", hide_index=True)
@@ -996,25 +1026,107 @@ def process_s27_assortment_mode(
         "各分組 GMROI 採「全組年化 GP$ 合計 ÷ 全組存貨成本合計」加權計算，且 MCH2 理想 SKU 合計＝Cate 合計＝全公司總計。"
     )
 
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-        "🏷️ Source Sub Type（Private Label 優先）",
+    tab0, tab_al, tab1, tab_bv, tab2, tab3, tab_ov, tab4, tab5, tab6 = st.tabs([
+        "📊 保留分級 Summary",
+        "🚨 採購行動警示",
+        "🏷️ Source Sub Type（PL優先）",
+        "🏢 Brand 與供應商",
         "📂 Cate 理想數量 (MCH1)",
         "📦 MCH 理想數量 (MCH2)",
+        "🎯 價格帶與功能重疊",
         "🔀 MCH × SST 交叉",
         "📋 SKU 保留建議明細",
         "📘 GMROI 與參數說明",
     ])
+    with tab0:
+        st.markdown("##### ① S27 保留分級總覽（全公司 12 個月 SKU 數、銷售／毛利／存貨佔比與 GMROI）")
+        s27_tier_sum_df = bundle.get("tier_summary_df", pd.DataFrame())
+        _s27_pct_cfg = {
+            c: st.column_config.NumberColumn(format="percent")
+            for c in s27_tier_sum_df.columns
+            if c.endswith("%") or "佔比" in c
+        }
+        st.dataframe(
+            s27_tier_sum_df,
+            width="stretch",
+            hide_index=True,
+            height=len(s27_tier_sum_df) * 35 + 42 if not s27_tier_sum_df.empty else None,
+            column_config=_s27_pct_cfg,
+        )
+        st.markdown("##### ② 各 Buyer × 保留分級 SKU 分佈（僅含 1 字頭 Retail Buyer）")
+        s27_tier_buyer_df = bundle.get("tier_by_buyer_df", pd.DataFrame())
+        _s27_pct_cfg_b = {
+            c: st.column_config.NumberColumn(format="percent")
+            for c in s27_tier_buyer_df.columns
+            if c.endswith("%") or "佔比" in c
+        }
+        st.dataframe(
+            s27_tier_buyer_df,
+            width="stretch",
+            hide_index=True,
+            height=len(s27_tier_buyer_df) * 35 + 42 if not s27_tier_buyer_df.empty else None,
+            column_config=_s27_pct_cfg_b,
+        )
+    with tab_al:
+        st.markdown("##### ① 採購行動警示總覽（7 大即時異常彙總）")
+        al_sum_df = bundle.get("alerts_summary_df", pd.DataFrame())
+        st.dataframe(
+            al_sum_df,
+            width="stretch",
+            hide_index=True,
+            height=len(al_sum_df) * 35 + 42 if not al_sum_df.empty else None,
+        )
+        st.markdown("##### ② 採購行動警示明細（依緊急度排序）")
+        al_det_df = bundle.get("alerts_detail_df", pd.DataFrame())
+        al_opts = [
+            "全部警示",
+            "🛑長尾／停售仍在途PO",
+            "🚨皇牌缺貨預警",
+            "⚠️連月停流(≥3月零銷)",
+            "💸高折扣／毛利惡化",
+            "📦嚴重超囤(>2倍理想周轉)",
+            "🔒鎖倉存貨(Blocked/QI)",
+            "📍過度鋪貨(建議縮店)",
+        ]
+        al_pick = st.selectbox("篩選警示類別", options=al_opts, index=0, key="s27_alert_type_filter")
+        al_view = al_det_df
+        if not al_view.empty and al_pick != "全部警示":
+            al_view = al_view[al_view["行動警示標籤"].fillna("").str.contains(al_pick, regex=False)]
+        st.dataframe(al_view.head(300), width="stretch", hide_index=True)
+        st.caption(f"篩選後共 {len(al_view):,} 個警示 SKU（預覽前 300 筆；完整 {len(al_det_df):,} 筆見匯出 Excel「採購行動警示清單」）。")
     with tab1:
         st.markdown("##### ① Private Label vs 非 Private Label 全年總覽（12 個月）")
         st.dataframe(bundle.get("pl_compare_df", pd.DataFrame()), width="stretch", hide_index=True)
         st.markdown("##### ② 各 Source Sub Type 明細分析")
         st.dataframe(bundle.get("sst_df", pd.DataFrame()), width="stretch", hide_index=True)
+    with tab_bv:
+        st.markdown("##### ① 按 Brand 彙總全年績效（支援品牌汰弱留強）")
+        brand_df = bundle.get("brand_df", pd.DataFrame())
+        st.dataframe(brand_df.head(300), width="stretch", hide_index=True)
+        if len(brand_df) > 300:
+            st.caption(f"僅預覽前 300 個品牌，完整 {len(brand_df):,} 列見匯出 Excel。")
+        st.markdown("##### ② 按 Major Vendor 彙總全年績效（支援供應商談判）")
+        vendor_df = bundle.get("vendor_df", pd.DataFrame())
+        st.dataframe(vendor_df.head(300), width="stretch", hide_index=True)
+        if len(vendor_df) > 300:
+            st.caption(f"僅預覽前 300 個供應商，完整 {len(vendor_df):,} 列見匯出 Excel。")
     with tab2:
         st.markdown("##### 各 Cate（MCH1）全年理想 SKU 數量與全線 GMROI")
         st.dataframe(bundle.get("cate_df", pd.DataFrame()), width="stretch", hide_index=True)
     with tab3:
         st.markdown("##### 各 MCH（MCH2）全年理想 SKU 數量、效率轉折點與管理行動建議")
         st.dataframe(bundle.get("mch2_df", pd.DataFrame()), width="stretch", hide_index=True)
+    with tab_ov:
+        st.markdown("##### MCH1 × MCH2 × Function × 價格帶 同質化擁擠度分析")
+        ov_df = bundle.get("overlap_df", pd.DataFrame())
+        if not ov_df.empty:
+            mch2_opts = ["全部 MCH2"] + sorted(ov_df["MCH2"].dropna().astype(str).unique().tolist())
+            ov_mch2 = st.selectbox("篩選 MCH2", options=mch2_opts, index=0, key="s27_ov_mch2_filter")
+            ov_view = ov_df if ov_mch2 == "全部 MCH2" else ov_df[ov_df["MCH2"] == ov_mch2]
+        else:
+            ov_view = ov_df
+        st.dataframe(ov_view.head(300), width="stretch", hide_index=True)
+        st.caption(f"篩選後共 {len(ov_view):,} 組組合（預覽前 300 列；完整 {len(ov_df):,} 列見匯出 Excel「價格帶與功能重疊」）。")
     with tab4:
         st.markdown("##### MCH2 × Source Sub Type 交叉矩陣")
         cross_df = bundle.get("cross_df", pd.DataFrame())
@@ -1023,7 +1135,7 @@ def process_s27_assortment_mode(
             st.caption(f"僅預覽前 300 列，完整 {len(cross_df):,} 列見匯出 Excel。")
     with tab5:
         sku_df = bundle.get("sku_df", pd.DataFrame())
-        fc1, fc2, fc3 = st.columns([2, 1, 1])
+        fc1, fc2, fc3, fc4 = st.columns([2, 1, 1, 1])
         with fc1:
             default_tiers = [t for t in S27_TIER_ORDER if t not in ("休眠主檔 (無銷無貨無單)", "非活躍／待清 (Discontinued/Pending)")]
             tier_pick = st.multiselect(
@@ -1046,6 +1158,13 @@ def process_s27_assortment_mode(
                 index=0,
                 key="s27_seas_filter",
             )
+        with fc4:
+            alert_only = st.selectbox(
+                "篩選行動警示",
+                options=["全部", "只看有警示 SKU", "🛑長尾／停售仍在途PO", "🚨皇牌缺貨預警"],
+                index=0,
+                key="s27_sku_alert_filter",
+            )
         view_df = sku_df
         if not view_df.empty:
             if tier_pick:
@@ -1058,6 +1177,10 @@ def process_s27_assortment_mode(
                 view_df = view_df[view_df["季節標記"] == seas_pick]
             elif seas_pick == "非季節品":
                 view_df = view_df[view_df["季節標記"] == ""]
+            if alert_only == "只看有警示 SKU":
+                view_df = view_df[view_df["行動警示標籤"].fillna("") != ""]
+            elif alert_only != "全部":
+                view_df = view_df[view_df["行動警示標籤"].fillna("").str.contains(alert_only, regex=False)]
         st.dataframe(view_df.head(300), width="stretch", hide_index=True)
         st.caption(f"篩選後共 {len(view_df):,} 個 SKU（預覽前 300 筆；完整 {len(sku_df):,} 個 SKU 見匯出 Excel）。")
     with tab6:

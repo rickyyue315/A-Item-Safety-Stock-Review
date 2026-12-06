@@ -29,7 +29,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from .buyer_utils import is_retail_buyer
+from .buyer_utils import extract_buyer_number, is_retail_buyer
 from .gmroi_guide import (
     GMROI_IMAGE_CONCEPT,
     GMROI_IMAGE_EXAMPLES,
@@ -988,8 +988,12 @@ def analyze_by_sku_assortment(
         "excluded_non_retail_rows": excluded_non_retail,
     }
 
+    tier_summary_df, tier_by_buyer_df = _build_tier_summary(sku_df)
+
     return {
         "sku_df": sku_df,
+        "tier_summary_df": tier_summary_df,
+        "tier_by_buyer_df": tier_by_buyer_df,
         "pl_compare_df": pl_compare_df,
         "sst_df": sst_df,
         "cate_df": cate_df,
@@ -997,6 +1001,128 @@ def analyze_by_sku_assortment(
         "cross_df": cross_df,
         "stats": stats,
     }, warnings
+
+
+_TIER_ACTION_HINTS = {
+    ASSORT_TIER_MUST_CARRY: "強制保留，確保不斷貨並維持重點陳列",
+    ASSORT_TIER_CORE: "公司核心主力，優先保障存貨供應與貨架資源",
+    ASSORT_TIER_PL_HIGH_GP: "高毛利差異化品項，持續保護並強化推廣",
+    ASSORT_TIER_NEW: "上市觀察期內，持續追蹤店均銷量與周轉表現",
+    ASSORT_TIER_WATCH: "檢討倉庫水位、縮減零銷鋪貨店數或重議毛利",
+    ASSORT_TIER_TAIL: "建議停止補貨、分批促銷清貨並執行一進一出",
+    ASSORT_TIER_DISCONTINUED: "不計入理想 SKU，優先清理餘貨",
+}
+
+
+def _build_tier_summary(sku_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """建立「保留分級總覽」及「各 Buyer × 保留分級分佈」兩張 Summary 分析表。"""
+    if sku_df.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    total_skus = int(len(sku_df))
+    active_mask = sku_df["保留分級"] != ASSORT_TIER_DISCONTINUED
+    active_total = int(active_mask.sum())
+    total_ann_sales = float(sku_df["年化 Net Sales"].fillna(0.0).sum())
+    has_gp = sku_df["年化 GP$"].notna().any()
+    total_ann_gp = float(sku_df["年化 GP$"].fillna(0.0).sum()) if has_gp else np.nan
+    total_full_val = float(sku_df["全線庫存成本 (CM)"].fillna(0.0).sum())
+
+    rows: list[dict[str, Any]] = []
+    for tier in ASSORT_TIER_ORDER:
+        g = sku_df[sku_df["保留分級"] == tier]
+        cnt = int(len(g))
+        is_act_tier = tier != ASSORT_TIER_DISCONTINUED
+        pl_cnt = int((g["是否 Private Label"] == "是").sum())
+        ann_sales = float(g["年化 Net Sales"].fillna(0.0).sum())
+        ann_gp = float(g["年化 GP$"].fillna(0.0).sum()) if has_gp else np.nan
+        gp_pct = _safe_ratio(ann_gp, ann_sales) if has_gp else np.nan
+        full_val = float(g["全線庫存成本 (CM)"].fillna(0.0).sum())
+        shop_val = float(g["店舖庫存成本 (CM)"].fillna(0.0).sum())
+        wh_val = float(g["倉庫庫存成本 (CM)"].fillna(0.0).sum())
+        excess_val = float(g["積壓庫存成本 (Excess)"].fillna(0.0).sum())
+        gmroi_full = _safe_ratio(ann_gp, full_val) if has_gp else np.nan
+        gmroi_shop = _safe_ratio(ann_gp, shop_val) if has_gp else np.nan
+
+        rows.append({
+            "保留分級": tier,
+            "SKU 數": cnt,
+            "佔總 SKU %": _safe_ratio(cnt, total_skus),
+            "佔活躍 SKU %": _safe_ratio(cnt, active_total) if is_act_tier else np.nan,
+            "Private Label 數": pl_cnt,
+            "年化 Net Sales": round(ann_sales, 2),
+            "銷售佔比 %": _safe_ratio(ann_sales, total_ann_sales),
+            "年化 GP$": round(ann_gp, 2) if pd.notna(ann_gp) else np.nan,
+            "毛利佔比 %": _safe_ratio(ann_gp, total_ann_gp) if has_gp else np.nan,
+            "毛利率 GP%": gp_pct,
+            "全線庫存成本 (CM)": round(full_val, 2),
+            "庫存成本佔比 %": _safe_ratio(full_val, total_full_val),
+            "店舖庫存成本 (CM)": round(shop_val, 2),
+            "倉庫庫存成本 (CM)": round(wh_val, 2),
+            "積壓庫存成本 (Excess)": round(excess_val, 2),
+            "全線 GMROI (含倉庫)": round(gmroi_full, 2) if pd.notna(gmroi_full) else np.nan,
+            "店舖 GMROI (對照)": round(gmroi_shop, 2) if pd.notna(gmroi_shop) else np.nan,
+            "管理行動建議": _TIER_ACTION_HINTS.get(tier, ""),
+        })
+
+    t_shop_val = float(sku_df["店舖庫存成本 (CM)"].fillna(0.0).sum())
+    t_wh_val = float(sku_df["倉庫庫存成本 (CM)"].fillna(0.0).sum())
+    t_excess_val = float(sku_df["積壓庫存成本 (Excess)"].fillna(0.0).sum())
+    rows.append({
+        "保留分級": "總計",
+        "SKU 數": total_skus,
+        "佔總 SKU %": 1.0 if total_skus > 0 else np.nan,
+        "佔活躍 SKU %": 1.0 if active_total > 0 else np.nan,
+        "Private Label 數": int((sku_df["是否 Private Label"] == "是").sum()),
+        "年化 Net Sales": round(total_ann_sales, 2),
+        "銷售佔比 %": 1.0 if total_ann_sales > 0 else np.nan,
+        "年化 GP$": round(total_ann_gp, 2) if pd.notna(total_ann_gp) else np.nan,
+        "毛利佔比 %": 1.0 if (has_gp and total_ann_gp > 0) else np.nan,
+        "毛利率 GP%": _safe_ratio(total_ann_gp, total_ann_sales) if has_gp else np.nan,
+        "全線庫存成本 (CM)": round(total_full_val, 2),
+        "庫存成本佔比 %": 1.0 if total_full_val > 0 else np.nan,
+        "店舖庫存成本 (CM)": round(t_shop_val, 2),
+        "倉庫庫存成本 (CM)": round(t_wh_val, 2),
+        "積壓庫存成本 (Excess)": round(t_excess_val, 2),
+        "全線 GMROI (含倉庫)": round(_safe_ratio(total_ann_gp, total_full_val), 2) if (has_gp and total_full_val > 0) else np.nan,
+        "店舖 GMROI (對照)": round(_safe_ratio(total_ann_gp, t_shop_val), 2) if (has_gp and t_shop_val > 0) else np.nan,
+        "管理行動建議": "",
+    })
+    tier_summary_df = pd.DataFrame(rows)
+
+    # ② 各 Buyer × 保留分級分佈
+    buyer_rows: list[dict[str, Any]] = []
+    buyers_sorted = sorted(sku_df["Buyer"].dropna().unique(), key=extract_buyer_number)
+    for b in buyers_sorted:
+        g = sku_df[sku_df["Buyer"] == b]
+        vc = g["保留分級"].value_counts().to_dict()
+        act_cnt = int((g["保留分級"] != ASSORT_TIER_DISCONTINUED).sum())
+        tail_cnt = int(vc.get(ASSORT_TIER_TAIL, 0))
+        tail_val = float(g.loc[g["保留分級"] == ASSORT_TIER_TAIL, "全線庫存成本 (CM)"].fillna(0.0).sum())
+        b_gp = float(g["年化 GP$"].fillna(0.0).sum()) if has_gp else np.nan
+        b_full = float(g["全線庫存成本 (CM)"].fillna(0.0).sum())
+        brow: dict[str, Any] = {"Buyer": b}
+        for t in ASSORT_TIER_ORDER:
+            brow[t] = int(vc.get(t, 0))
+        brow["現有活躍 SKU 數"] = act_cnt
+        brow["長尾佔活躍 %"] = _safe_ratio(tail_cnt, act_cnt)
+        brow["長尾全線庫存成本 (CM)"] = round(tail_val, 2)
+        brow["全線 GMROI (含倉庫)"] = round(_safe_ratio(b_gp, b_full), 2) if (has_gp and b_full > 0) else np.nan
+        buyer_rows.append(brow)
+
+    if buyer_rows:
+        tot_b: dict[str, Any] = {"Buyer": "總計"}
+        for t in ASSORT_TIER_ORDER:
+            tot_b[t] = int((sku_df["保留分級"] == t).sum())
+        tot_tail = tot_b[ASSORT_TIER_TAIL]
+        tot_tail_val = float(sku_df.loc[sku_df["保留分級"] == ASSORT_TIER_TAIL, "全線庫存成本 (CM)"].fillna(0.0).sum())
+        tot_b["現有活躍 SKU 數"] = active_total
+        tot_b["長尾佔活躍 %"] = _safe_ratio(tot_tail, active_total)
+        tot_b["長尾全線庫存成本 (CM)"] = round(tot_tail_val, 2)
+        tot_b["全線 GMROI (含倉庫)"] = round(_safe_ratio(total_ann_gp, total_full_val), 2) if (has_gp and total_full_val > 0) else np.nan
+        buyer_rows.append(tot_b)
+    tier_by_buyer_df = pd.DataFrame(buyer_rows)
+
+    return tier_summary_df, tier_by_buyer_df
 
 
 # ─── Excel 美化匯出 ──────────────────────────────────────────────────────────
@@ -1039,7 +1165,7 @@ def _col_num_fmt(col_name: str) -> str | None:
         return "#,##0.0"
     if any(k in col_name for k in ("Net Sales", "GP$", "庫存成本")):
         return "#,##0"
-    if any(k in col_name for k in ("SKU 數", "活躍數", "店舖數", "店數", "件數", "Sold Qty", "下限", "上限")) or col_name in ASSORT_TIER_ORDER:
+    if any(k in col_name for k in ("SKU 數", "活躍數", "Label 數", "店舖數", "店數", "件數", "Sold Qty", "下限", "上限")) or col_name in ASSORT_TIER_ORDER:
         return "#,##0"
     return None
 
@@ -1229,6 +1355,7 @@ def _write_guide(ws, stats: dict[str, Any]) -> None:
     _sec("③ 工作表導讀（依管理層閱讀優先序）")
     sheets = [
         ("GMROI 說明與範例", "圖解什麼是 GMROI、四大營運影響、4 款虛擬美妝 SKU 對比，以及核心線／效率轉折點／店均月銷／最低 GMROI 設定影響。", "會議簡報或同事初次閱覽報表時，可先參閱此頁以掌握核心概念與參數邏輯。"),
+        ("保留分級 Summary", "按保留分級彙總全公司 SKU 數、銷售／毛利／存貨佔比與 GMROI，並附各 Buyer × 保留分級分佈。", "管理層一覽全局結構，並快速鎖定長尾佔比偏高的 Buyer 優先跟進。"),
         ("Adj. SST 分析", "首看 Private Label vs 非 Private Label 兩大類毛利率與 GMROI 對比，再看各 Adj. SST 明細。", "橙底標示 Private Label，優先確認其毛利優勢。"),
         ("Cate 理想數量 (Adj. MCH1)", "按大類（Cate）呈現活躍 SKU、全線／店舖 GMROI、長尾庫存成本與建議理想 SKU 區間。", "適合直接向管理層匯報「公司理想 SKU 總量（By Cate）」。"),
         ("MCH 理想數量 (MCH2)", "按中類（MCH2）拆解集中度、效率轉折點、GMROI、各分級 SKU 數、理想區間與管理行動建議。", "供採購部訂立各 MCH2 的 SKU 上限（Cap）與新品配額。"),
@@ -1421,6 +1548,27 @@ def build_sku_assortment_wb(bundle: dict[str, Any]) -> Workbook:
 
     ws_gmroi = wb.create_sheet("GMROI 說明與範例")
     _write_gmroi_guide_sheet(ws_gmroi, stats=stats, min_gmroi=min_gmroi)
+
+    ws_tier = wb.create_sheet("保留分級 Summary")
+    tier_next_r = _write_table(
+        ws_tier,
+        bundle.get("tier_summary_df", pd.DataFrame()),
+        start_row=1,
+        section_title="① 保留分級總覽（全公司 SKU 數、銷售／毛利／存貨佔比、GMROI 與管理行動建議）",
+        highlight_gmroi=True,
+        highlight_tier_col=True,
+        min_gmroi=min_gmroi,
+    )
+    _write_table(
+        ws_tier,
+        bundle.get("tier_by_buyer_df", pd.DataFrame()),
+        start_row=tier_next_r,
+        section_title="② 各 Buyer × 保留分級 SKU 分佈（按 Buyer 檢視長尾佔比與全線 GMROI）",
+        highlight_gmroi=True,
+        min_gmroi=min_gmroi,
+        freeze_cell=f"B{tier_next_r + 2}",
+    )
+    _auto_fit_columns(ws_tier, max_width=32)
 
     ws_sst = wb.create_sheet("Adj. SST 分析")
     next_r = _write_table(
