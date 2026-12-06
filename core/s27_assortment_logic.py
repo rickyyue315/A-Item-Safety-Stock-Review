@@ -24,6 +24,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from .buyer_utils import is_retail_buyer
 from .sku_assortment_logic import (
     _BODY_FONT,
     _BOLD_FONT,
@@ -606,9 +607,10 @@ def analyze_s27_assortment(
 
     work = df.copy()
 
-    # 清理列：排除空白 Buyer 或 117 - Marketing，以及可選排除 (STAFF)／(MAC)
-    b_str = work["Buyer"].fillna("").astype(str).str.strip()
-    keep_mask = (b_str != "") & (~b_str.str.startswith("117 - Marketing"))
+    # 清理列：僅保留 1 字頭 Retail Buyer（自動剔除 2 字頭 SSDC、Z 字頭非銷售產品及 117 - Marketing 等非 Retail Buyer）
+    retail_mask = work["Buyer"].map(is_retail_buyer)
+    excluded_non_retail = int((~retail_mask).sum())
+    keep_mask = retail_mask
     if exclude_staff_mac:
         desc_s = work["Description"].fillna("").astype(str)
         keep_mask = keep_mask & (~desc_s.str.contains("(STAFF)", regex=False)) & (~desc_s.str.contains("(MAC)", regex=False))
@@ -1039,6 +1041,7 @@ def analyze_s27_assortment(
         "annualize_midyear_launch": annualize_midyear_launch,
         "must_carry_count": len(mc_set),
         "exclude_staff_mac": exclude_staff_mac,
+        "excluded_non_retail_rows": excluded_non_retail,
     }
 
     return {
@@ -1198,6 +1201,7 @@ def _write_s27_guide(ws, stats: dict[str, Any]) -> None:
     _sec("① 本次 S27 執行參數與數據概覽")
     params = [
         ("數據來源與期間", f"RPT-S27 Weekly SKU Master Report（全年：{stats.get('month_range', '')}；近 3 個月趨勢：{stats.get('p3m_range', '')}）"),
+        ("Buyer 篩選範圍", f"僅計算 1 字頭 Retail Buyer（已自動剔除 2 字頭 SSDC、Z 字頭非銷售產品等共 {int(stats.get('excluded_non_retail_rows', 0)):,} 筆非 Retail 紀錄）"),
         ("全年毛利計算準則", "12 個月實際 GP$ ＝ 12 個月 Net Sales － 12 個月 COGS；" + ("上市 3–12 個月之新品按實際在售月數公平年化" if mid_ann else "直接採用 12 個月實績")),
         ("GMROI 主指標與對照", "全線 GMROI（含倉庫）＝ 年化 GP$ ÷ 全線存貨成本；對照：店舖 GMROI ＝ 年化 GP$ ÷ 店舖存貨成本"),
         ("新品與季節品保護", f"基準日 {stats.get('ref_date', '')}；上市 ≤ {new_days} 日為新品保護（預留 +{buf_int}% 額度）；季節品保護（SUMMER／WINTER）：{'開啟' if seas_on else '關閉'}"),

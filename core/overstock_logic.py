@@ -1,5 +1,5 @@
 """Overstock Shop Ratio logic: No. of Overstock Shop (P90D 0 Sales) ÷ No. of Shop Carry."""
-from .buyer_utils import get_col_idx, normalize_row
+from .buyer_utils import get_col_idx, is_retail_buyer, normalize_row
 
 OVERSTOCK_RATIO_MIN = 0.001
 OVERSTOCK_RATIO_MAX = 0.20
@@ -27,6 +27,7 @@ def filter_overstock_ratio_data(ws):
     col_idx = get_col_idx(raw_headers)
     overstock_idx = col_idx[OVERSTOCK_COUNT_HEADER]
     carry_idx = col_idx[SHOP_CARRY_HEADER]
+    buyer_idx = col_idx.get("Buyer")
 
     total_sku = 0
     no_carry_sku = 0
@@ -38,6 +39,8 @@ def filter_overstock_ratio_data(ws):
         if row[0] == "Total" or (isinstance(row[0], str) and row[0].startswith("Applied filters:")):
             continue
         row = normalize_row(row, width)
+        if buyer_idx is not None and not is_retail_buyer(row[buyer_idx]):
+            continue
 
         total_sku += 1
         ratio = compute_overstock_ratio(row[overstock_idx], row[carry_idx])

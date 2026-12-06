@@ -2,7 +2,7 @@
 import datetime
 from zoneinfo import ZoneInfo
 import openpyxl
-from .buyer_utils import get_col_idx, normalize_row
+from .buyer_utils import get_col_idx, is_retail_buyer, normalize_row
 
 HK_TZ = ZoneInfo("Asia/Hong_Kong")
 
@@ -118,7 +118,7 @@ def filter_ndrf_data(ws, progress_callback=None):
             continue
 
         buyer = str(row[buyer_col_idx]) if row[buyer_col_idx] else ""
-        if any(x in buyer for x in ["Marketing", "SSDC", "Dummy", "DotCom"]):
+        if not is_retail_buyer(buyer):
             if progress_callback:
                 progress_callback(r - 1, total_rows)
             continue

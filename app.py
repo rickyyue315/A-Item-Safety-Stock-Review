@@ -17,6 +17,7 @@ from core import (
     YELLOW_COLUMNS,
     get_safety_checking,
     extract_buyer_number,
+    is_retail_buyer,
     get_col_idx,
     normalize_row,
     compute_nd_checking,
@@ -58,7 +59,7 @@ CACHE_TTL_SECONDS = 10 * 60
 IDLE_TIMEOUT_SECONDS = 15 * 60
 
 # 網頁底部顯示的版本號：每次 Push 前請更新此處，方便確認是否正在使用最新版本。
-APP_VERSION = "v2026.12.06.5"
+APP_VERSION = "v2026.12.06.6"
 APP_UPDATED = "2026-12-06"
 
 # set_page_config must be the first Streamlit UI command for every run.
@@ -304,6 +305,8 @@ def process_uploaded_file_cached(file_bytes: bytes):
         item_val = row[item_col_idx]
         buyer_val = row[buyer_col_idx]
         if buyer_val is None or item_val is None:
+            continue
+        if not is_retail_buyer(buyer_val):
             continue
         sku_desc_val = str(row[sku_desc_col_idx]) if row[sku_desc_col_idx] else ""
         if "(STAFF)" in sku_desc_val or "(MAC)" in sku_desc_val:
@@ -766,6 +769,7 @@ def process_sku_assortment_mode(
 
     st.caption(
         f"📌 計算準則：{ast.get('gp_source', '')} ／ {ast.get('sales_source', '')}（年化 365÷90）；"
+        f"僅計算 1 字頭 Retail Buyer（已排除 2 字頭 SSDC 及 Z 字頭非銷售品項共 {int(ast.get('excluded_non_retail_rows', 0)):,} 筆）；"
         "各分組 GMROI 採「全組年化 GP$ 合計 ÷ 全組庫存成本合計」加權計算，且 MCH2 理想 SKU 合計＝Cate 合計＝全公司總計。"
     )
 
@@ -987,6 +991,7 @@ def process_s27_assortment_mode(
 
     st.caption(
         f"📌 S27 計算準則：12 個月實績（{ast.get('month_range', '')}；近 3 個月趨勢：{ast.get('p3m_range', '')}）；"
+        f"僅計算 1 字頭 Retail Buyer（已自動剔除 2 字頭 SSDC 及 Z 字頭非銷售品項共 {int(ast.get('excluded_non_retail_rows', 0)):,} 筆）；"
         "半年度新品（上市 3–12 個月）" + ("已按實際在售月數公平年化" if ast.get("annualize_midyear_launch") else "直接採用 12 個月實績") + "；"
         "各分組 GMROI 採「全組年化 GP$ 合計 ÷ 全組存貨成本合計」加權計算，且 MCH2 理想 SKU 合計＝Cate 合計＝全公司總計。"
     )
@@ -1241,8 +1246,8 @@ if mode == ASSORT_MODE_LABEL:
 if mode == S27_MODE_LABEL:
     st.markdown("#### 🎯 S27 全年（12 個月）公司級 SKU 理想數量與真實 GMROI 參數")
     st.caption(
-        "✨ S27 改良邏輯：採用完整 12 個月實際銷售額與毛利（消除單季淡旺季偏差）、自動篩除休眠空主檔、"
-        "支援 SUMMER／WINTER 季節品保護及半年度新品公平年化，並附帶近 3 個月趨勢對照。"
+        "✨ S27 改良邏輯：僅計算 1 字頭 Retail Buyer（自動剔除 2 字頭 SSDC 及 Z 字頭非銷售產品）、採用完整 12 個月實際銷售額與毛利（消除單季淡旺季偏差）、"
+        "自動篩除休眠空主檔、支援 SUMMER／WINTER 季節品保護及半年度新品公平年化，並附帶近 3 個月趨勢對照。"
     )
     sc1, sc2, sc3 = st.columns(3)
     with sc1:

@@ -29,6 +29,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from .buyer_utils import is_retail_buyer
 from .gmroi_guide import (
     GMROI_IMAGE_CONCEPT,
     GMROI_IMAGE_EXAMPLES,
@@ -512,9 +513,11 @@ def analyze_by_sku_assortment(
     keep_mask = (first_str != "Total") & (~first_str.str.startswith("Applied filters:"))
 
     buyer_col = _resolve_col(avail, "Buyer")
+    excluded_non_retail = 0
     if buyer_col is not None:
-        b_str = work[buyer_col].fillna("").astype(str).str.strip()
-        keep_mask = keep_mask & (b_str != "") & (~b_str.str.startswith("117 - Marketing"))
+        retail_mask = work[buyer_col].map(is_retail_buyer)
+        excluded_non_retail = int((keep_mask & (~retail_mask)).sum())
+        keep_mask = keep_mask & retail_mask
 
     sku_desc_col = _resolve_col(avail, "SKU Desc")
     if exclude_staff_mac and sku_desc_col is not None:
@@ -982,6 +985,7 @@ def analyze_by_sku_assortment(
         "gp_source": gp_source,
         "sales_source": sales_source,
         "has_gp_data": has_gp_data,
+        "excluded_non_retail_rows": excluded_non_retail,
     }
 
     return {
@@ -1183,6 +1187,7 @@ def _write_guide(ws, stats: dict[str, Any]) -> None:
     _sec("① 本次執行參數與數據概覽")
     params = [
         ("毛利與銷售計算準則", f"{stats.get('gp_source', '')} ／ {stats.get('sales_source', '')}（年化係數 365 ÷ 90）"),
+        ("Buyer 篩選範圍", f"僅計算 1 字頭 Retail Buyer（已自動剔除 2 字頭 SSDC、Z 字頭非銷售產品等共 {int(stats.get('excluded_non_retail_rows', 0)):,} 筆非 Retail 紀錄）"),
         ("GMROI 主指標與對照", "全線 GMROI（含倉庫）＝年化 GP$ ÷ Total Stock Value (CM)；對照：店舖 GMROI＝年化 GP$ ÷ Shop Stock Value (CM)"),
         ("新品保護基準日與天數", f"基準日 {stats.get('ref_date', '')}；上市 ≤ {new_days} 日歸為「新品保護」，理想 SKU 預留 +{buf_int}% 新品額度"),
         ("核心線／效率轉折點", f"核心線 Top {core_int}%（銷售額／毛利）；效率轉折點 Top {knee_int}%（最後 {tail_int}% 為長尾）"),

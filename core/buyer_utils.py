@@ -8,6 +8,27 @@ def extract_buyer_number(buyer_str):
     return int(m.group(1)) if m else 0
 
 
+def is_retail_buyer(buyer_val) -> bool:
+    """Return True only for Retail buyers whose Buyer Code starts with '1'.
+
+    Excludes:
+    - Blank / None values
+    - '2...' (SSDC — separate channel, non-Retail)
+    - 'Z...' / 'z...' (non-sales products)
+    - Any other non-'1' prefix
+    - '117 - Marketing' / Marketing / SSDC / Dummy / DotCom
+    """
+    if buyer_val is None:
+        return False
+    s = str(buyer_val).strip()
+    if not s or not s.startswith("1"):
+        return False
+    low = s.lower()
+    if any(tok in low for tok in ("marketing", "ssdc", "dummy", "dotcom")):
+        return False
+    return True
+
+
 def get_col_idx(raw_headers):
     """Build column name to index mapping for O(1) lookups."""
     return {name: i for i, name in enumerate(raw_headers)}
