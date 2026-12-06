@@ -57,6 +57,7 @@ from .gmroi_guide import (
 from .s27_assortment_logic import (
     S27_MODE_LABEL,
     S27_TIER_ORDER,
+    S27_QUAD_ORDER,
     read_s27_dataframe,
     analyze_s27_assortment,
     build_s27_assortment_wb,
@@ -119,6 +120,7 @@ __all__ = [
     "render_gmroi_guide_streamlit",
     "S27_MODE_LABEL",
     "S27_TIER_ORDER",
+    "S27_QUAD_ORDER",
     "read_s27_dataframe",
     "analyze_s27_assortment",
     "build_s27_assortment_wb",
