@@ -37,6 +37,14 @@ from .excel_processing import (
     filter_safety_headers,
     SAFETY_SENSITIVE_SUBSTRINGS,
 )
+from .sku_assortment_logic import (
+    ASSORT_MODE_LABEL,
+    ASSORT_TIER_ORDER,
+    read_by_sku_dataframe,
+    read_must_carry_skus_excel,
+    analyze_by_sku_assortment,
+    build_sku_assortment_wb,
+)
 
 __all__ = [
     "SAFETY_ORDER",
@@ -79,4 +87,10 @@ __all__ = [
     "is_sensitive_safety_column",
     "filter_safety_headers",
     "SAFETY_SENSITIVE_SUBSTRINGS",
+    "ASSORT_MODE_LABEL",
+    "ASSORT_TIER_ORDER",
+    "read_by_sku_dataframe",
+    "read_must_carry_skus_excel",
+    "analyze_by_sku_assortment",
+    "build_sku_assortment_wb",
 ]
