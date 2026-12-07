@@ -167,11 +167,13 @@ S27_PT_NEW_FAIL = "新品表現未達標"
 S27_PT_LOCKED = "倉庫鎖定存貨"
 S27_PT_OVERLAP = "同質化末位"
 
+S27_ABC_A_GRADES = frozenset({"A1", "A2", "A3"})
+
 # 順序即「主要問題」優先級：越前越先歸因
 _S27_PROBLEM_META: list[tuple[str, str, str]] = [
     (S27_PT_LOW_MARGIN, "12M 毛利率低於門檻（預設 < 15%；負毛利按金額即時列為 P1）", "檢討採購成本、售價與促銷深度；負毛利貨品應即時停止促銷性銷售"),
     (S27_PT_DEAD_STOCK, "12M 零銷售但仍有存貨成本（非新品、非試用裝）", "停止補貨，安排折扣、組合銷售或員工內購清貨，釋放存貨現金"),
-    (S27_PT_TAIL_ON_ORDER, "長尾精簡候選或低 GMROI 觀察貨品仍有在途採購單", "立即審視能否取消、減單或延期，避免同時清理舊貨與購入新貨"),
+    (S27_PT_TAIL_ON_ORDER, "長尾精簡候選，或非 A 類（A1/A2/A3）低 GMROI 兼存貨偏高（>6 個月可售或 >2 倍理想周轉）之觀察貨品仍有在途採購單", "立即審視能否取消、減單或延期，避免同時清理舊貨與購入新貨"),
     (S27_PT_INACTIVE_STOCK, "停售／休眠主檔仍有存貨、在途採購單或倉庫鎖定", "取消或延期在途訂單，清理餘貨後正式關閉主檔"),
     (S27_PT_HERO_OOS, "必留／核心／PL 主力貨品觸發缺貨預警（Code 1/2/3/4/8）", "優先催貨及調整分店補貨分配，防止高回報主力斷貨損失銷售"),
     (S27_PT_STOP_FLOW, "成熟非季節／非節日貨品連續 ≥ 6 個月零銷（12M 曾有銷售）", "確認是否斷貨或需求消失；評估轉停售並安排清貨"),
@@ -578,6 +580,12 @@ def _build_s27_problem_profile(
     )
     high_oos_codes = {"1", "2", "3", "4", "8"}
     hero_tiers = {S27_TIER_MUST_CARRY, S27_TIER_CORE, S27_TIER_PL_HIGH_GP}
+    abc_arr = (
+        sku_df["Company ABC"].fillna("").astype(str).str.strip().str.upper().to_numpy()
+        if "Company ABC" in sku_df.columns
+        else np.full(n, "", dtype=object)
+    )
+    is_abc_a = np.isin(abc_arr, tuple(S27_ABC_A_GRADES))
 
     def _num(col: str) -> np.ndarray:
         return pd.to_numeric(sku_df[col], errors="coerce").to_numpy(dtype="float64")
@@ -750,11 +758,21 @@ def _build_s27_problem_profile(
                 s_dist = 4.0
 
         # 5) 供應鏈錯配（0–10）
+        watch_slow_on_order = (
+            tier_arr[i] == S27_TIER_WATCH
+            and (not is_abc_a[i])
+            and np.isfinite(gmroi[i])
+            and gmroi[i] < min_gmroi
+            and (
+                (np.isfinite(turnday_ratio[i]) and turnday_ratio[i] > 2.0)
+                or (np.isfinite(cover[i]) and cover[i] > 6.0)
+            )
+        )
         has_tail_on_order = (
             on_order[i] > 0.0
             and (
                 tier_arr[i] == S27_TIER_TAIL
-                or (tier_arr[i] == S27_TIER_WATCH and np.isfinite(gmroi[i]) and gmroi[i] < min_gmroi)
+                or watch_slow_on_order
             )
         )
         has_hero_oos = (tier_arr[i] in hero_tiers) and (oos_codes[i] in high_oos_codes)
@@ -1945,6 +1963,17 @@ def analyze_s27_assortment(
     core_pct_int = int(round(core_pct * 100))
     knee_pct_int = int(round(knee_pct * 100))
 
+    abc_norm = (
+        sku_df["Company ABC"].fillna("").astype(str).str.strip().str.upper().to_numpy()
+        if "Company ABC" in sku_df.columns
+        else np.full(len(sku_df), "", dtype=object)
+    )
+    is_abc_a = np.isin(abc_norm, tuple(S27_ABC_A_GRADES))
+    avg_month_12m = sold_12m / 12.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cover_months = np.where(tot_qty > 0.0, tot_qty / np.where(avg_month_12m > 0.0, avg_month_12m, 1.0), 0.0)
+    cover_months = np.where((tot_qty > 0.0) & (avg_month_12m <= 0.0), np.inf, cover_months)
+
     for i in range(len(sku_df)):
         if is_inactive[i]:
             tiers[i] = S27_TIER_INACTIVE
@@ -1973,17 +2002,36 @@ def analyze_s27_assortment(
         qty_ok = monthly_qty_per_shop[i] >= eff_min_qty
         has_sales = (ns_12m[i] > 0) or (sold_12m[i] > 0)
 
-        # 1. 核心保留
-        if (cs_arr[i] or cg_arr[i]) and has_sales and gmroi_ok:
+        # 1. 核心保留（含 Active Company A1/A2/A3 高周轉引流主力保護）
+        abc_a_healthy = (
+            bool(is_abc_a[i])
+            and has_sales
+            and gp_12m[i] > 0
+            and (
+                gmroi_ok
+                or (np.isfinite(turnday_ratio[i]) and turnday_ratio[i] <= 2.0)
+                or (np.isfinite(gmroi_shop[i]) and gmroi_shop[i] >= eff_min_gmroi)
+                or (np.isfinite(tot_turnday[i]) and tot_turnday[i] <= 120.0)
+            )
+        )
+        if ((cs_arr[i] or cg_arr[i]) and has_sales and gmroi_ok) or abc_a_healthy:
             tiers[i] = S27_TIER_CORE
-            parts = []
-            if cs_arr[i]:
-                parts.append(f"12M 金額 Top {core_pct_int}%")
-            if cg_arr[i]:
-                parts.append(f"12M 毛利 Top {core_pct_int}%")
-            if has_g:
-                parts.append(f"全線 GMROI {g_val:.2f} 達標")
-            reasons[i] = "MCH2 全年核心主力（" + "、".join(parts) + "）"
+            if bool(is_abc_a[i]) and has_g and not gmroi_ok:
+                reasons[i] = (
+                    f"Company {abc_norm[i]} 引流主力（高周轉／店舖 GMROI 優良；"
+                    f"全線 GMROI {g_val:.2f} 低於門檻 {eff_min_gmroi:.2f}，宜留意倉庫備貨水位或毛利）"
+                )
+            else:
+                parts = []
+                if bool(is_abc_a[i]):
+                    parts.append(f"Company {abc_norm[i]}")
+                if cs_arr[i]:
+                    parts.append(f"12M 金額 Top {core_pct_int}%")
+                if cg_arr[i]:
+                    parts.append(f"12M 毛利 Top {core_pct_int}%")
+                if has_g:
+                    parts.append(f"全線 GMROI {g_val:.2f} 達標")
+                reasons[i] = "MCH2 全年核心主力（" + "、".join(parts) + "）"
             continue
 
         # 2. 高毛利／PL 策略保護
@@ -2046,10 +2094,20 @@ def analyze_s27_assortment(
         g_i = gmroi_full[i]
         is_oper = t_i not in (S27_TIER_DORMANT, S27_TIER_INACTIVE)
 
-        # 1. 長尾／停售／低效觀察但仍有在途採購單
+        # 1. 長尾／停售／低效滯銷觀察但仍有在途採購單（排除 Active Company A1/A2/A3 及正常快流補貨）
+        watch_slow_po = (
+            t_i == S27_TIER_WATCH
+            and (not is_abc_a[i])
+            and np.isfinite(g_i)
+            and g_i < min_gmroi
+            and (
+                (np.isfinite(turnday_ratio[i]) and turnday_ratio[i] > 2.0)
+                or (np.isfinite(cover_months[i]) and cover_months[i] > 6.0)
+            )
+        )
         if on_order_qty[i] > 0 and (
             t_i in (S27_TIER_TAIL, S27_TIER_INACTIVE)
-            or (t_i == S27_TIER_WATCH and np.isfinite(g_i) and g_i < min_gmroi)
+            or watch_slow_po
         ):
             tags.append("🛑長尾／停售仍有在途採購單")
             prio = min(prio, 1)
@@ -2480,7 +2538,7 @@ def _build_s27_tier_summary(sku_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.Data
 
 
 _S27_ALERT_META = [
-    ("🛑長尾／停售仍有在途採購單", "長尾／停售／低效品仍有在途採購單", "立即審視能否取消、減單或延期，避免同時清理舊貨與購入新貨"),
+    ("🛑長尾／停售仍有在途採購單", "長尾／停售，或非 A 類（A1/A2/A3）低 GMROI 兼存貨偏高（>6 個月可售或 >2 倍理想周轉）之觀察品仍有在途採購單", "立即審視能否取消、減單或延期，避免同時清理舊貨與購入新貨"),
     ("🚨主力品缺貨預警", "核心／必留／Private Label 主力品缺貨風險（Code 1/2/3/4/8）", "優先催貨及調整補貨分配，防止高回報主力斷貨損失銷售"),
     ("⚠️連續零銷售（≥3 個月）", "實質活躍成熟品連續 ≥3 個月零銷", "確認是否斷貨或失去需求，評估轉為停售及安排清貨"),
     ("💸高折扣／毛利惡化", "高折扣低毛利或 MTD 毛利較全年跌逾 5%", "檢討促銷力度與採購成本，防止持續侵蝕整體毛利"),
